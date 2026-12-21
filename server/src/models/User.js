@@ -20,7 +20,11 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: true,
-      minlength: 6,
+      minlength: 8,
+      validate: {
+        validator: (value) => Buffer.byteLength(value, "utf8") <= 72,
+        message: "Password must not exceed 72 UTF-8 bytes."
+      },
       select: false
     },
 
@@ -39,6 +43,12 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ["active", "suspended"],
       default: "active"
+    },
+
+    tokenVersion: {
+      type: Number,
+      min: 0,
+      default: 0
     },
 
     department: {

@@ -36,9 +36,15 @@ export function AuthProvider({ children }) {
     return data.user
   }
 
-  const signOut = () => {
-    localStorage.removeItem('nammacity_token')
-    setUser(null)
+  const signOut = async () => {
+    try {
+      await api.post('/auth/logout')
+    } catch (error) {
+      if (error.response?.status !== 401) throw error
+    } finally {
+      localStorage.removeItem('nammacity_token')
+      setUser(null)
+    }
   }
 
   const value = useMemo(() => ({ user, loading, signIn, register, signOut, setUser }), [user, loading])

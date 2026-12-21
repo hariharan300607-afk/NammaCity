@@ -5,6 +5,13 @@ const Department = require("../models/Department");
 const ApiError = require("../utils/ApiError");
 const asyncHandler = require("../utils/asyncHandler");
 const { storeImage } = require("../utils/upload");
+const {
+  canViewPrivateComplaint,
+  populateComplaintPresentation,
+  presentComplaint,
+  publicVisibilityFilter
+} = require("../utils/complaintPrivacy");
+const { canTransitionComplaint } = require("../utils/complaintStatus");
 
 const pageOptions = (query) => {
   const page = Math.max(1, Number.parseInt(query.page, 10) || 1);
@@ -37,7 +44,7 @@ const complaintLookup = (id) =>
 
 exports.listPublic = asyncHandler(async (req, res) => {
   const { page, limit, skip } = pageOptions(req.query);
-  const filter = baseQuery(req.query);
+  const filter = { $and: [baseQuery(req.query), publicVisibilityFilter()] };
   const [complaints, total] = await Promise.all([
     Complaint.find(filter)
       .select("reference title description category department location images priority status upvotedBy createdAt updatedAt")
@@ -49,10 +56,7 @@ exports.listPublic = asyncHandler(async (req, res) => {
     Complaint.countDocuments(filter)
   ]);
   res.json({
-    complaints: complaints.map(({ upvotedBy, ...complaint }) => ({
-      ...complaint,
-      upvotes: upvotedBy.length
-    })),
+    complaints: complaints.map((complaint) => presentComplaint(complaint, { publicView: true })),
     pagination: { page, limit, total, pages: Math.ceil(total / limit) }
   });
 });
@@ -64,7 +68,10 @@ exports.listMine = asyncHandler(async (req, res) => {
     Complaint.find(filter).populate("department", "name code").sort({ updatedAt: -1 }).skip(skip).limit(limit),
     Complaint.countDocuments(filter)
   ]);
-  res.json({ complaints, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  res.json({
+    complaints: complaints.map((complaint) => presentComplaint(complaint)),
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) }
+  });
 });
 
 exports.statsMine = asyncHandler(async (req, res) => {
@@ -86,9 +93,12 @@ exports.statsMine = asyncHandler(async (req, res) => {
 });
 
 exports.create = asyncHandler(async (req, res) => {
-  const { title, description, category, department, location, latitude, longitude } = req.body || {};
+  const { title, description, category, department, location, latitude, longitude, visibility = "public" } = req.body || {};
   if (![title, description, category].every((value) => typeof value === "string" && value.trim())) {
     throw new ApiError(400, "Title, description, and category are required.");
+  }
+  if (!["public", "private"].includes(visibility)) {
+    throw new ApiError(400, "Visibility must be public or private.");
   }
 
   const address = typeof location === "object" && location !== null ? location.address : location;
@@ -126,24 +136,35 @@ exports.create = asyncHandler(async (req, res) => {
     },
     images,
     citizen: req.user._id,
+    visibility,
     updates: [{ author: req.user._id, note: "Complaint submitted.", status: "Submitted" }]
   });
-  res.status(201).json({ message: "Your complaint has been submitted.", complaint });
+  res.status(201).json({
+    message: "Your complaint has been submitted.",
+    complaint: presentComplaint(complaint, { publicView: true })
+  });
 });
 
 exports.getOne = asyncHandler(async (req, res) => {
-  const complaint = await Complaint.findOne(complaintLookup(req.params.id))
-    .populate("department", "name code")
-    .populate("assignedOfficial", "name")
-    .populate("updates.author", "name role");
+  const complaint = await Complaint.findOne(complaintLookup(req.params.id));
   if (!complaint) throw new ApiError(404, "Complaint not found.");
-  const { upvotedBy, ...publicComplaint } = complaint.toObject();
-  res.json({ complaint: { ...publicComplaint, upvotes: upvotedBy.length } });
+  const publicView = complaint.visibility === "public" || complaint.visibility === undefined;
+  if (!publicView && !canViewPrivateComplaint(complaint, req.user)) {
+    throw new ApiError(404, "Complaint not found.");
+  }
+  await complaint.populate([
+    { path: "department", select: "name code" },
+    { path: "assignedOfficial", select: "name" },
+    { path: "updates.author", select: "name role" },
+    ...(!publicView ? [{ path: "citizen", select: "name" }] : [])
+  ]);
+  res.json({ complaint: presentComplaint(complaint, { publicView }) });
 });
 
 exports.updateByAdmin = asyncHandler(async (req, res) => {
   const updates = {};
   let historyNote;
+  let complaint;
   if (req.body.priority !== undefined) {
     if (!["Low", "Normal", "High", "Urgent"].includes(req.body.priority)) {
       throw new ApiError(400, "Choose a valid priority.");
@@ -157,23 +178,31 @@ exports.updateByAdmin = asyncHandler(async (req, res) => {
     if (typeof req.body.note !== "string" || !req.body.note.trim()) {
       throw new ApiError(400, "Add a note when changing a complaint status.");
     }
+    complaint = await Complaint.findOne(complaintLookup(req.params.id));
+    if (!complaint) throw new ApiError(404, "Complaint not found.");
+    if (!canTransitionComplaint(complaint.status, req.body.status)) {
+      throw new ApiError(409, `Cannot move a complaint from ${complaint.status} to ${req.body.status}.`);
+    }
     updates.status = req.body.status;
     historyNote = req.body.note.trim();
   }
   if (Object.keys(updates).length === 0) throw new ApiError(400, "No supported complaint fields were provided.");
-  const complaint = await Complaint.findOne(complaintLookup(req.params.id));
+  if (!complaint) complaint = await Complaint.findOne(complaintLookup(req.params.id));
   if (!complaint) throw new ApiError(404, "Complaint not found.");
   Object.assign(complaint, updates);
   if (historyNote) complaint.updates.push({ author: req.user._id, note: historyNote, status: updates.status });
   await complaint.save();
-  res.json({ complaint });
+  await populateComplaintPresentation(complaint);
+  res.json({ complaint: presentComplaint(complaint) });
 });
 
 exports.upvote = asyncHandler(async (req, res) => {
-  const filter = { ...complaintLookup(req.params.id), upvotedBy: { $ne: req.user._id } };
+  const filter = {
+    $and: [complaintLookup(req.params.id), publicVisibilityFilter(), { upvotedBy: { $ne: req.user._id } }]
+  };
   const complaint = await Complaint.findOneAndUpdate(filter, { $addToSet: { upvotedBy: req.user._id } }, { new: true });
   if (!complaint) {
-    const exists = await Complaint.exists(complaintLookup(req.params.id));
+    const exists = await Complaint.exists({ $and: [complaintLookup(req.params.id), publicVisibilityFilter()] });
     if (!exists) throw new ApiError(404, "Complaint not found.");
     throw new ApiError(409, "You have already supported this complaint.");
   }
@@ -182,20 +211,22 @@ exports.upvote = asyncHandler(async (req, res) => {
 
 exports.addUpdate = asyncHandler(async (req, res) => {
   const { note } = req.body || {};
+  if (!["official", "admin"].includes(req.user.role)) {
+    throw new ApiError(403, "Only officials and admins can add progress notes.");
+  }
   if (typeof note !== "string" || !note.trim()) throw new ApiError(400, "A progress note is required.");
   const complaint = await Complaint.findOne(complaintLookup(req.params.id));
   if (!complaint) throw new ApiError(404, "Complaint not found.");
   if (
     req.user.role === "official" &&
-    String(complaint.assignedOfficial) !== String(req.user._id) &&
-    String(complaint.department) !== String(req.user.department)
+    String(complaint.assignedOfficial) !== String(req.user._id)
   ) {
-    throw new ApiError(403, "This complaint is outside your assigned work.");
+    throw new ApiError(403, "This complaint is not assigned to you.");
   }
-  if (!["official", "admin"].includes(req.user.role)) throw new ApiError(403, "Only officials can add progress notes.");
   complaint.updates.push({ author: req.user._id, note: note.trim(), status: complaint.status });
   await complaint.save();
-  res.status(201).json({ message: "Progress note added.", complaint });
+  await populateComplaintPresentation(complaint);
+  res.status(201).json({ message: "Progress note added.", complaint: presentComplaint(complaint) });
 });
 
 exports.pageOptions = pageOptions;

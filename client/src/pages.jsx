@@ -137,7 +137,7 @@ export function RegisterPage() {
       <label>Your name<input autoComplete="name" placeholder="Name as you’d like it shown" {...field('name', { required: 'Enter your name.' })} /><FieldError>{errors.name?.message}</FieldError></label>
       <label>Email address<input type="email" autoComplete="email" placeholder="you@example.com" {...field('email', { required: 'Enter your email.' })} /><FieldError>{errors.email?.message}</FieldError></label>
       <label>Phone <span className="optional-label">optional</span><input type="tel" autoComplete="tel" placeholder="+91" {...field('phone')} /></label>
-      <label>Password<input type="password" autoComplete="new-password" placeholder="At least 6 characters" {...field('password', { required: 'Create a password.', minLength: { value: 6, message: 'Use at least 6 characters.' } })} /><FieldError>{errors.password?.message}</FieldError></label>
+      <label>Password<input type="password" autoComplete="new-password" placeholder="At least 8 characters" {...field('password', { required: 'Create a password.', minLength: { value: 8, message: 'Use at least 8 characters.' } })} /><FieldError>{errors.password?.message}</FieldError></label>
       {error && <div className="form-alert"><CircleAlert size={17} />{error}</div>}
       <button className="button button-green button-full" disabled={busy}>{busy ? 'Creating account…' : 'Create citizen account'} <ArrowRight size={16} /></button>
     </form>
@@ -236,11 +236,11 @@ export function NewComplaintPage() {
       })
       .catch((err) => setError(getErrorMessage(err)))
   }, [])
-  const submit = async ({ title, description, category, department, location, images }) => {
+  const submit = async ({ title, description, category, department, location, visibility, images }) => {
     setBusy(true); setError('')
     const form = new FormData()
     form.append('title', title); form.append('description', description); form.append('category', category)
-    form.append('location', location)
+    form.append('location', location); form.append('visibility', visibility || 'public')
     if (department) form.append('department', department)
     if (pin) {
       form.append('latitude', String(pin.latitude))
@@ -260,6 +260,7 @@ export function NewComplaintPage() {
       <div className="form-two"><label>Issue category<select defaultValue="" {...field('category', { required: 'Choose a category.' })}><option value="" disabled>Select a category</option>{categories.map((item) => <option key={item._id}>{item.name}</option>)}</select><FieldError>{errors.category?.message}</FieldError></label>
         <label>Department <span className="optional-label">optional</span><select defaultValue="" {...field('department')}><option value="">Let the team review</option>{departments.map((dept) => <option key={dept._id} value={dept._id}>{dept.name}</option>)}</select></label></div>
       <label>What’s happening?<textarea rows="5" placeholder="Tell us what you noticed, when it started, and how it affects the area." {...field('description', { required: 'Add a description.', minLength: { value: 12, message: 'Please add a little more detail.' }, maxLength: { value: 5000, message: 'Keep the description under 5,000 characters.' } })} /><FieldError>{errors.description?.message}</FieldError></label>
+      <label>Report visibility<select defaultValue="public" {...field('visibility')}><option value="public">Public — visible in the report explorer</option><option value="private">Private — visible to you and authorized city staff</option></select><small className="field-hint">Private reports are limited to you, administrators, and officials assigned to the report or its department.</small></label>
       <div className="form-section"><span className="form-section-number">02</span><div><h2>Where is it?</h2><p>Enter a nearby landmark or street address in Bengaluru.</p></div></div>
       <label>Location<input placeholder="e.g. 12th Main Road, Indiranagar" {...field('location', { required: 'Enter a location.' })} /><FieldError>{errors.location?.message}</FieldError></label>
       <Suspense fallback={<div className="map-unavailable">Loading map…</div>}>
@@ -373,8 +374,10 @@ function OfficialComplaint({ complaint, onUpdate, onResolve }) {
   const [evidence, setEvidence] = useState([])
   const [busy, setBusy] = useState(false)
   const closed = ['Resolved','Rejected'].includes(complaint.status)
+  const canReview = ['Submitted','Assigned'].includes(complaint.status)
+  const canStart = ['Under Review','Assigned'].includes(complaint.status)
   return <article className="official-row"><div className="official-row-main"><div className="complaint-card-top"><span className="category-label">{complaint.reference} · {complaint.category}</span><StatusPill status={complaint.status} /></div><Link className="complaint-title" to={`/complaints/${complaint._id}`}>{complaint.title}</Link><p className="complaint-summary">{complaint.description}</p><div className="complaint-meta"><span><MapPin size={14} />{complaint.location?.address}</span><span>Reported by {complaint.citizen?.name || 'resident'}</span></div></div>
-    {!closed && <div className="official-actions"><textarea rows="2" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional progress note" /><div className="action-line"><button className="button button-light button-small" disabled={busy} onClick={async () => { setBusy(true); await onUpdate(complaint, 'Under Review', note); setBusy(false) }}>Review</button><button className="button button-light button-small" disabled={busy || complaint.status === 'Submitted'} onClick={async () => { setBusy(true); await onUpdate(complaint, 'In Progress', note); setBusy(false) }}>Start work</button></div><input value={resolution} onChange={(event) => setResolution(event.target.value)} placeholder="Resolution note to close report" /><input type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Resolution evidence photos" onChange={(event) => setEvidence([...event.target.files].slice(0, 5))} /><button className="button button-green button-small" disabled={busy || resolution.trim().length < 5} onClick={async () => { setBusy(true); await onResolve(complaint, resolution, evidence); setBusy(false) }}>Mark resolved <Check size={14} /></button></div>}
+    {!closed && <div className="official-actions"><textarea rows="2" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Optional progress note" /><div className="action-line"><button className="button button-light button-small" disabled={busy || !canReview} onClick={async () => { setBusy(true); await onUpdate(complaint, 'Under Review', note); setBusy(false) }}>Review</button><button className="button button-light button-small" disabled={busy || !canStart} onClick={async () => { setBusy(true); await onUpdate(complaint, 'In Progress', note); setBusy(false) }}>Start work</button></div><input value={resolution} onChange={(event) => setResolution(event.target.value)} placeholder="Resolution note to close report" /><input type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="Resolution evidence photos" onChange={(event) => setEvidence([...event.target.files].slice(0, 5))} /><button className="button button-green button-small" disabled={busy || resolution.trim().length < 5} onClick={async () => { setBusy(true); await onResolve(complaint, resolution, evidence); setBusy(false) }}>Mark resolved <Check size={14} /></button></div>}
   </article>
 }
 

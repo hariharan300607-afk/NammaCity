@@ -34,6 +34,7 @@ const complaintSchema = new mongoose.Schema(
     },
     images: [{ type: String }],
     citizen: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    visibility: { type: String, enum: ["public", "private"], default: "public", index: true },
     assignedOfficial: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     priority: { type: String, enum: ["Low", "Normal", "High", "Urgent"], default: "Normal" },
     status: { type: String, enum: statuses, default: "Submitted", index: true },

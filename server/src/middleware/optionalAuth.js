@@ -16,6 +16,9 @@ module.exports = asyncHandler(async (req, res, next) => {
   }
   const user = await User.findById(decoded.id || decoded.sub);
   if (user?.status === "suspended") throw new ApiError(401, "This account is unavailable.");
+  if (user && (decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+    throw new ApiError(401, "Your session is invalid or has expired.");
+  }
   if (user) req.user = user;
   next();
 });

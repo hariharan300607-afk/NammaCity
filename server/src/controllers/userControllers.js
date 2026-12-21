@@ -49,9 +49,24 @@ exports.setStatus = asyncHandler(async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) throw new ApiError(400, "Invalid user ID.");
   const { status } = req.body || {};
   if (!["active", "suspended"].includes(status)) throw new ApiError(400, "Status must be active or suspended.");
-  if (String(req.user._id) === req.params.id) throw new ApiError(400, "You cannot change your own account status.");
-  const user = await User.findByIdAndUpdate(req.params.id, { status }, { new: true, runValidators: true })
+  if (String(req.user._id).toLowerCase() === req.params.id.toLowerCase()) {
+    throw new ApiError(400, "You cannot change your own account status.");
+  }
+
+  const target = await User.findById(req.params.id);
+  if (!target) throw new ApiError(404, "User not found.");
+  if (status === "suspended" && target.role === "admin") {
+    throw new ApiError(403, "Administrator accounts cannot be suspended through this workflow.");
+  }
+
+  const filter = { _id: req.params.id };
+  if (status === "suspended") filter.role = { $ne: "admin" };
+  const user = await User.findOneAndUpdate(filter, { status }, { new: true, runValidators: true })
     .select("name email role status department");
-  if (!user) throw new ApiError(404, "User not found.");
+  if (!user) {
+    const stillExists = await User.exists({ _id: req.params.id });
+    if (!stillExists) throw new ApiError(404, "User not found.");
+    throw new ApiError(403, "Administrator accounts cannot be suspended through this workflow.");
+  }
   res.json({ message: `Account ${status}.`, user });
 });

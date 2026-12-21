@@ -20,6 +20,9 @@ const protect = asyncHandler(async (req, res, next) => {
   if (!user || user.status === "suspended") {
     throw new ApiError(401, "This account is unavailable.");
   }
+  if ((decoded.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) {
+    throw new ApiError(401, "Your session is invalid or has expired.");
+  }
 
   req.user = user;
   next();

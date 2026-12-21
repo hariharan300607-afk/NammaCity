@@ -17,7 +17,8 @@ Public registration always creates a citizen account. Admin and official access 
 | Method | Route | Access | Description |
 | --- | --- | --- | --- |
 | GET | `/` | Public | API welcome response. |
-| GET | `/api/health` | Public | API and MongoDB connection state. |
+| GET | `/api/health/live` | Public | Process liveness; does not depend on MongoDB. |
+| GET | `/api/health` | Public | Readiness; returns 503 unless MongoDB responds to a ping. |
 | GET | `/api/departments` | Public | Active departments. |
 | GET | `/api/categories` | Public | Active complaint categories. |
 | POST | `/api/categories` | Admin | Create a category with `name`, optional `description`, and optional `department`. |
@@ -27,28 +28,29 @@ Public registration always creates a citizen account. Admin and official access 
 
 | Method | Route | Access | Description |
 | --- | --- | --- | --- |
-| POST | `/api/auth/register` | Public | Create a citizen. Requires `name`, `email`, and `password` (6+ characters). |
+| POST | `/api/auth/register` | Public | Create a citizen. Requires `name`, `email`, and a password of 8 or more characters and at most 72 UTF-8 bytes. |
 | POST | `/api/auth/login` | Public | Sign in with `email` and `password`. |
+| POST | `/api/auth/logout` | Any active account | Revoke existing JWTs for the account. |
 | GET | `/api/auth/me` | Any active account | Return the current safe user profile. |
 | GET | `/api/users/profile` | Any active account | Read profile. |
 | PUT | `/api/users/profile` | Any active account | Update `name` and/or `phone`. |
 | GET | `/api/users` | Admin | Paginated account list. Supports `page`, `limit`, `role`, `status`, and `search`. |
-| PATCH | `/api/users/:id/status` | Admin | Set `status` to `active` or `suspended`. |
+| PATCH | `/api/users/:id/status` | Admin | Set `status` to `active` or `suspended`; admins cannot suspend themselves or another admin. |
 
 ## Complaints
 
 | Method | Route | Access | Description |
 | --- | --- | --- | --- |
-| POST | `/api/complaints` | Citizen | Submit multipart form fields `title`, `description`, `category`, `location`, optional `department`, `latitude`, `longitude`, and up to five `images`. |
-| GET | `/api/complaints` | Public | Public explorer. Supports `page`, `limit`, `status`, `category`, `department`, and `search`. |
+| POST | `/api/complaints` | Citizen | Submit multipart form fields `title`, `description`, `category`, `location`, optional `visibility` (`public` by default), `department`, `latitude`, `longitude`, and up to five `images`. |
+| GET | `/api/complaints` | Public | Public explorer of public reports only. Supports `page`, `limit`, `status`, `category`, `department`, and `search`. |
 | GET | `/api/complaints/my` | Citizen | List own reports with pagination and supported filters. |
 | GET | `/api/complaints/my/stats` | Citizen | Counts for the signed-in citizen's reports. |
-| GET | `/api/complaints/:id` | Public | Read a report by MongoDB ID or public reference (for example `NC-20261221-A1B2C3`). |
-| POST | `/api/complaints/:id/upvote` | Citizen | Support a public report once per account. |
+| GET | `/api/complaints/:id` | Public or authorized account | Public reports are readable publicly; private reports are visible to their owner, authorized department/assigned officials, and admins. Other callers receive 404. Public output omits citizen account identifiers and anonymizes citizen timeline names. |
+| POST | `/api/complaints/:id/upvote` | Citizen | Support a public report once per account; private reports cannot be upvoted. |
 | PATCH | `/api/complaints/:id` | Admin | Update supported administrative fields such as `priority` (`Low`, `Normal`, `High`, `Urgent`). |
 | POST | `/api/complaints/:id/updates` | Assigned official or admin | Add a progress note. |
 
-Complaint images use the `images` multipart field. Accepted types are JPEG, PNG, and WebP; maximum size is 5 MB per file and five files per request.
+Complaint images use the `images` multipart field. Accepted extension, MIME type, and file signature must agree for JPEG, PNG, and WebP; maximum size is 5 MB per file and five files per request. Authentication, complaint submission, and upload endpoints are rate-limited.
 
 ## Official operations
 
@@ -59,10 +61,12 @@ All routes require an active official account. An official can only access repor
 | GET | `/api/official/complaints` | Paginated authorized queue; supports status/search filters. |
 | GET | `/api/official/stats` | Counts scoped to that official's authorized work. |
 | GET | `/api/official/complaints/:id` | Authorized report detail. |
-| PATCH | `/api/official/complaints/:id/status` | Set status to `Under Review` or `In Progress`; optional `note`. |
+| PATCH | `/api/official/complaints/:id/status` | Move an authorized report to `Under Review` or `In Progress`; optional `note`. Regressions and updates outside assigned work are rejected. |
 | POST | `/api/official/complaints/:id/resolve` | Set `notes` and optional multipart `images` as resolution evidence. |
 
 Resolution evidence uses the same upload constraints. Closed reports cannot be reopened through the official status endpoint.
+
+Valid status changes are: `Submitted` to `Under Review`, `Assigned`, `Resolved`, or `Rejected`; `Under Review` to `Assigned`, `In Progress`, `Resolved`, or `Rejected`; `Assigned` to `Under Review`, `In Progress`, `Resolved`, or `Rejected`; and `In Progress` to `Resolved` or `Rejected`. `Resolved` and `Rejected` are terminal.
 
 ## Administration
 

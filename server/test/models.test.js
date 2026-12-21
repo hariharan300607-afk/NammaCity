@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const Complaint = require("../src/models/Complaint");
+const User = require("../src/models/User");
 const { imageExtension } = require("../src/utils/upload");
 
 test("complaints receive a public reference when validated", async () => {
@@ -27,6 +28,24 @@ test("complaint coordinates reject values outside latitude bounds", async () => 
   });
 
   await assert.rejects(complaint.validate(), (error) => error.name === "ValidationError");
+});
+
+test("user passwords enforce minimum length and bcrypt byte limits", async () => {
+  const shortPassword = new User({
+    name: "Test citizen",
+    email: "short@example.test",
+    password: "short7"
+  });
+  await assert.rejects(shortPassword.validate(), (error) => error.name === "ValidationError");
+
+  const oversizedPassword = new User({
+    name: "Test citizen",
+    email: "long@example.test",
+    password: "a".repeat(73)
+  });
+  await assert.rejects(oversizedPassword.validate(), (error) =>
+    error.name === "ValidationError" && error.errors.password.message.includes("72 UTF-8 bytes")
+  );
 });
 
 test("image upload validation recognizes image signatures, not just filenames", () => {

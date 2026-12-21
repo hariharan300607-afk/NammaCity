@@ -23,6 +23,6 @@ module.exports = (error, req, res, next) => {
                 ? "An unexpected server error occurred."
                 : error.message;
 
-  if (statusCode >= 500) console.error(error);
+  if (statusCode >= 500) console.error(`Request failed (${error.name || "Error"}).`);
   res.status(statusCode).json({ message });
 };

@@ -5,12 +5,30 @@ const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
 const ApiError = require("./ApiError");
 
+const allowedExtensions = {
+  "image/jpeg": [".jpg", ".jpeg"],
+  "image/png": [".png"],
+  "image/webp": [".webp"]
+};
+
+const hasAllowedImageMetadata = (file) => {
+  const extensions = allowedExtensions[file.mimetype];
+  return Boolean(extensions && extensions.includes(path.extname(file.originalname || "").toLowerCase()));
+};
+
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 5 },
+  limits: {
+    fileSize: 5 * 1024 * 1024,
+    files: 5,
+    fields: 20,
+    parts: 25,
+    fieldNameSize: 100,
+    fieldSize: 64 * 1024
+  },
   fileFilter: (req, file, callback) => {
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.mimetype)) {
-      return callback(new ApiError(400, "Only JPEG, PNG, and WebP images are allowed."));
+    if (!hasAllowedImageMetadata(file)) {
+      return callback(new ApiError(400, "Use a matching JPEG, PNG, or WebP file extension and content type."));
     }
     callback(null, true);
   }
@@ -29,14 +47,25 @@ const uploadToCloudinary = (buffer) =>
   new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       { folder: process.env.CLOUDINARY_FOLDER || "nammacity", resource_type: "image" },
-      (error, result) => (error ? reject(error) : resolve(result.secure_url))
+      (error, result) => {
+        if (error || typeof result?.secure_url !== "string") {
+          return reject(new ApiError(502, "Image upload failed."));
+        }
+        resolve(result.secure_url);
+      }
     );
     stream.end(buffer);
   });
 
 const storeImage = async (file) => {
   const extension = imageExtension(file.buffer);
-  if (!extension) throw new ApiError(400, "The uploaded file is not a supported image.");
+  if (
+    !hasAllowedImageMetadata(file) ||
+    !extension ||
+    !allowedExtensions[file.mimetype].includes(extension)
+  ) {
+    throw new ApiError(400, "The uploaded file is not a supported image.");
+  }
 
   if (process.env.CLOUDINARY_CLOUD_NAME && process.env.CLOUDINARY_API_KEY && process.env.CLOUDINARY_API_SECRET) {
     cloudinary.config({
@@ -58,4 +87,4 @@ const storeImage = async (file) => {
   return `/uploads/${filename}`;
 };
 
-module.exports = { upload, storeImage, imageExtension };
+module.exports = { upload, storeImage, imageExtension, hasAllowedImageMetadata };

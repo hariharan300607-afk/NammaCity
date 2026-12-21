@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "test": "node --test test/authMiddleware.test.js test/health.test.js test/models.test.js test/environment.test.js test/productionCors.test.js",
+    "test": "node --test test/authMiddleware.test.js test/health.test.js test/models.test.js test/environment.test.js test/productionCors.test.js test/complaintPrivacy.test.js test/authSession.test.js test/adminAuthorization.test.js test/uploadSecurity.test.js test/rateLimits.test.js test/complaintStatus.test.js test/errorHandling.test.js test/officialAuthorization.test.js",
     "create:admin": "node src/scripts/createAdmin.js"
   },
   "dependencies": {

@@ -3,12 +3,10 @@ const ApiError = require("../utils/ApiError");
 const asyncHandler = require("../utils/asyncHandler");
 const { pageOptions, baseQuery, complaintLookup } = require("./complaintControllers");
 const { storeImage } = require("../utils/upload");
+const { canTransitionComplaint } = require("../utils/complaintStatus");
+const { populateComplaintPresentation, presentComplaint } = require("../utils/complaintPrivacy");
 
-const assignedFilter = (user) => {
-  const clauses = [{ assignedOfficial: user._id }];
-  if (user.department) clauses.push({ department: user.department });
-  return { $or: clauses };
-};
+const assignedFilter = (user) => ({ assignedOfficial: user._id });
 
 const findAuthorizedComplaint = async (id, user) => {
   const complaint = await Complaint.findOne({ ...complaintLookup(id), ...assignedFilter(user) });
@@ -29,7 +27,10 @@ exports.listComplaints = asyncHandler(async (req, res) => {
     priorityOrder[b.priority] - priorityOrder[a.priority] ||
     new Date(b.createdAt) - new Date(a.createdAt)
   );
-  res.json({ complaints, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  res.json({
+    complaints: complaints.map((complaint) => presentComplaint(complaint)),
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) }
+  });
 });
 
 exports.stats = asyncHandler(async (req, res) => {
@@ -48,13 +49,8 @@ exports.stats = asyncHandler(async (req, res) => {
 
 exports.getComplaint = asyncHandler(async (req, res) => {
   const complaint = await findAuthorizedComplaint(req.params.id, req.user);
-  await complaint.populate([
-    { path: "department", select: "name code" },
-    { path: "assignedOfficial", select: "name" },
-    { path: "citizen", select: "name" },
-    { path: "updates.author", select: "name role" }
-  ]);
-  res.json({ complaint });
+  await populateComplaintPresentation(complaint);
+  res.json({ complaint: presentComplaint(complaint) });
 });
 
 exports.updateStatus = asyncHandler(async (req, res) => {
@@ -63,9 +59,8 @@ exports.updateStatus = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Officials can set a complaint to Under Review or In Progress here; use resolve to close it.");
   }
   const complaint = await findAuthorizedComplaint(req.params.id, req.user);
-  if (["Resolved", "Rejected"].includes(complaint.status)) throw new ApiError(409, "This complaint is already closed.");
-  if (status === "In Progress" && complaint.status === "Submitted") {
-    throw new ApiError(409, "Review or assign the complaint before starting work.");
+  if (!canTransitionComplaint(complaint.status, status)) {
+    throw new ApiError(409, `Cannot move a complaint from ${complaint.status} to ${status}.`);
   }
   complaint.status = status;
   complaint.updates.push({
@@ -74,14 +69,20 @@ exports.updateStatus = asyncHandler(async (req, res) => {
     status
   });
   await complaint.save();
-  res.json({ message: "Complaint status updated.", complaint });
+  await populateComplaintPresentation(complaint);
+  res.json({ message: "Complaint status updated.", complaint: presentComplaint(complaint) });
 });
 
 exports.resolve = asyncHandler(async (req, res) => {
   const { notes } = req.body || {};
   if (typeof notes !== "string" || !notes.trim()) throw new ApiError(400, "Resolution notes are required.");
   const complaint = await findAuthorizedComplaint(req.params.id, req.user);
-  if (["Resolved", "Rejected"].includes(complaint.status)) throw new ApiError(409, "This complaint is already closed.");
+  if (
+    ["Resolved", "Rejected"].includes(complaint.status) ||
+    !canTransitionComplaint(complaint.status, "Resolved")
+  ) {
+    throw new ApiError(409, `Cannot resolve a complaint from ${complaint.status}.`);
+  }
   const files = Array.isArray(req.files) ? req.files : [];
   const evidence = await Promise.all(files.map(storeImage));
   complaint.status = "Resolved";
@@ -89,5 +90,8 @@ exports.resolve = asyncHandler(async (req, res) => {
   complaint.resolutionEvidence = evidence;
   complaint.updates.push({ author: req.user._id, note: notes.trim(), status: "Resolved" });
   await complaint.save();
-  res.json({ message: "Complaint marked as resolved.", complaint });
+  await populateComplaintPresentation(complaint);
+  res.json({ message: "Complaint marked as resolved.", complaint: presentComplaint(complaint) });
 });
+
+exports.assignedFilter = assignedFilter;

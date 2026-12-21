@@ -7,7 +7,18 @@ const currentYear = new Date().getFullYear()
 export function Header() {
   const { user, signOut } = useAuth()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [logoutError, setLogoutError] = useState('')
   const dashboardPath = user?.role === 'admin' ? '/admin' : user?.role === 'official' ? '/official' : '/dashboard-citizen'
+  const handleSignOut = async () => {
+    setLogoutError('')
+    try {
+      await signOut()
+    } catch {
+      setLogoutError('You are signed out on this device, but the server could not confirm token revocation.')
+    } finally {
+      setMenuOpen(false)
+    }
+  }
 
   return (
     <header className="site-header">
@@ -29,7 +40,7 @@ export function Header() {
                 <NavLink to="/profile" onClick={() => setMenuOpen(false)}>Profile</NavLink>
               </>}
               <NavLink className="nav-dashboard" to={dashboardPath} onClick={() => setMenuOpen(false)}>My workspace</NavLink>
-              <button className="nav-signout" onClick={() => { signOut(); setMenuOpen(false) }}>Sign out</button>
+              <button className="nav-signout" onClick={handleSignOut}>Sign out</button>
             </>
           ) : (
             <>
@@ -38,6 +49,7 @@ export function Header() {
             </>
           )}
         </nav>
+        {logoutError && <div className="inline-notice" role="alert">{logoutError}</div>}
       </div>
     </header>
   )

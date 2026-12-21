@@ -5,6 +5,8 @@ const User = require("../models/User");
 const ApiError = require("../utils/ApiError");
 const asyncHandler = require("../utils/asyncHandler");
 const { pageOptions, baseQuery, complaintLookup } = require("./complaintControllers");
+const { canTransitionComplaint } = require("../utils/complaintStatus");
+const { populateComplaintPresentation, presentComplaint } = require("../utils/complaintPrivacy");
 
 exports.stats = asyncHandler(async (req, res) => {
   const [total, submitted, underReview, assigned, inProgress, resolved, rejected, byDepartment, recent] =
@@ -40,12 +42,21 @@ exports.assignComplaint = asyncHandler(async (req, res) => {
   const { officialId } = req.body || {};
   const complaint = await Complaint.findOne(complaintLookup(req.params.id));
   if (!complaint) throw new ApiError(404, "Complaint not found.");
+  if (["Resolved", "Rejected"].includes(complaint.status)) {
+    throw new ApiError(409, "Closed complaints cannot be reassigned.");
+  }
   if (officialId === null || officialId === "") {
     complaint.assignedOfficial = null;
-    if (complaint.status === "Assigned") complaint.status = "Under Review";
+    if (complaint.status === "Assigned") {
+      if (!canTransitionComplaint(complaint.status, "Under Review")) {
+        throw new ApiError(409, "This complaint cannot return to review.");
+      }
+      complaint.status = "Under Review";
+    }
     complaint.updates.push({ author: req.user._id, note: "Complaint assignment removed by an administrator.", status: complaint.status });
     await complaint.save();
-    return res.json({ message: "Assignment removed.", complaint });
+    await populateComplaintPresentation(complaint);
+    return res.json({ message: "Assignment removed.", complaint: presentComplaint(complaint) });
   }
   const official = await User.findOne({ _id: officialId, role: "official", status: "active" });
   if (!official) throw new ApiError(400, "Choose an active official account.");
@@ -54,10 +65,16 @@ exports.assignComplaint = asyncHandler(async (req, res) => {
   }
   if (!complaint.department && official.department) complaint.department = official.department;
   complaint.assignedOfficial = official._id;
-  if (!["Resolved", "Rejected"].includes(complaint.status)) complaint.status = "Assigned";
+  if (["Submitted", "Under Review"].includes(complaint.status)) {
+    if (!canTransitionComplaint(complaint.status, "Assigned")) {
+      throw new ApiError(409, `Cannot assign a complaint from ${complaint.status}.`);
+    }
+    complaint.status = "Assigned";
+  }
   complaint.updates.push({ author: req.user._id, note: `Assigned to ${official.name}.`, status: complaint.status });
   await complaint.save();
-  res.json({ message: "Complaint assigned.", complaint });
+  await populateComplaintPresentation(complaint);
+  res.json({ message: "Complaint assigned.", complaint: presentComplaint(complaint) });
 });
 
 exports.createOfficial = asyncHandler(async (req, res) => {
@@ -66,6 +83,9 @@ exports.createOfficial = asyncHandler(async (req, res) => {
     throw new ApiError(400, "Name, email, password, and department are required.");
   }
   if (password.length < 8) throw new ApiError(400, "Password must contain at least 8 characters.");
+  if (Buffer.byteLength(password, "utf8") > 72) {
+    throw new ApiError(400, "Password must not exceed 72 UTF-8 bytes.");
+  }
   const selectedDepartment = await Department.findOne({ _id: department, active: true });
   if (!selectedDepartment) throw new ApiError(400, "Choose an active department.");
   const user = await User.create({
@@ -114,9 +134,13 @@ exports.listAdminComplaints = asyncHandler(async (req, res) => {
   const { page, limit, skip } = pageOptions(req.query);
   const filter = baseQuery(req.query);
   const [complaints, total] = await Promise.all([
-    Complaint.find(filter).populate("department", "name code").populate("assignedOfficial", "name email")
+    Complaint.find(filter).populate("department", "name code").populate("assignedOfficial", "name")
+      .populate("citizen", "name").populate("updates.author", "name role")
       .sort({ createdAt: -1 }).skip(skip).limit(limit),
     Complaint.countDocuments(filter)
   ]);
-  res.json({ complaints, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+  res.json({
+    complaints: complaints.map((complaint) => presentComplaint(complaint)),
+    pagination: { page, limit, total, pages: Math.ceil(total / limit) }
+  });
 });

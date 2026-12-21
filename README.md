@@ -77,7 +77,9 @@ Only public URLs belong in `VITE_*` variables. Never put secrets in frontend env
 
 The existing Bearer-token architecture is retained for compatibility. The browser stores the JWT in `localStorage`; this protects the token from direct server-side exposure but **does not** protect it from JavaScript running through an XSS vulnerability. Use a strict content security policy and avoid untrusted HTML. HttpOnly cookies with CSRF protection are a possible future migration.
 
-Passwords are hashed with bcryptjs. Public registration hard-codes the `citizen` role. Protected API routes verify the JWT and check active account status and role. Authentication endpoints are rate-limited.
+Passwords are hashed with bcryptjs. Public registration hard-codes the `citizen` role. Protected API routes verify the JWT, check active account status and role, and compare its token version against the account. Server-side logout increments that version, invalidating all active JWT sessions for the account. Authentication endpoints are rate-limited.
+
+Citizens can mark a report public (the default) or private. Private reports are omitted from public explorer results and can be read only by their owner, an admin, or an official authorized for the assigned department/work. Public detail responses omit citizen account identifiers, emails, and phone numbers and anonymize citizen timeline names.
 
 ## Tests and checks
 
@@ -93,7 +95,7 @@ npm run lint
 npm run build
 ```
 
-The backend tests cover model validation, upload content signatures, and authentication/role middleware. A MongoDB instance is required to exercise end-to-end account and complaint workflows; see [`docs/API.md`](./docs/API.md) for manual requests.
+The backend tests cover model validation, upload validation, authentication/token revocation, complaint privacy and status transitions, admin safeguards, rate limiting, and database readiness. A MongoDB instance is required to exercise end-to-end account and complaint workflows; see [`docs/API.md`](./docs/API.md) for manual requests.
 
 With the backend running against a local development database, run `node test/integration-local.js` from `server/` for an end-to-end check. It creates uniquely named temporary accounts, report, and category records, then removes them in a `finally` cleanup.
 
@@ -122,7 +124,7 @@ With the backend running against a local development database, run `node test/in
 
 ## Current limitations
 
-- Development uploads are stored in `server/uploads/`; production uploads require Cloudinary credentials. The upload endpoint validates both MIME type and image signatures and limits images to 5 MB each.
+- Development uploads are stored in `server/uploads/`; production uploads require Cloudinary credentials. The upload endpoint validates file extension, MIME type, and image signatures and limits images to 5 MB each.
 - Location pins use Leaflet and OpenStreetMap tiles. No reverse geocoder is called. For production traffic, review the [OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/) and use an appropriate provider if its limits do not fit.
 - The frontend currently uses the existing Bearer-token approach, not HttpOnly cookies.
 - Email/SMS notifications and automated department routing are not configured.
