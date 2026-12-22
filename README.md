@@ -58,7 +58,7 @@ Backend variables are documented in [`server/.env.example`](./server/.env.exampl
 | --- | --- | --- |
 | `NODE_ENV` | No | `development` or `production`. |
 | `PORT` | No | API port; defaults to `5000`. |
-| `MONGO_URI` | Yes | MongoDB connection string. |
+| `MONGO_URI` | Yes | MongoDB connection string; production must select the `NammaCity` database. |
 | `JWT_SECRET` | Yes | Random signing secret, at least 32 characters. |
 | `CLIENT_URL` | Yes in deployment | Allowed frontend origin(s), comma-separated if needed. |
 | `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | Initial setup only | Used by the local one-time admin creation command. |
@@ -103,14 +103,14 @@ With the backend running against a local development database, run `node test/in
 
 ### MongoDB Atlas
 
-1. Create a production cluster and database user.
+1. Create a production cluster, the `NammaCity` database, and a database user.
 2. Restrict network access to the Render service where possible; avoid broad IP access for production.
-3. Copy the application connection string to the Render `MONGO_URI` secret.
+3. Copy the application connection string for the `NammaCity` database to the Render `MONGO_URI` secret. Production startup rejects a URI targeting a different database.
 
 ### Render API
 
 1. Create a Render Web Service from this repository using [`render.yaml`](./render.yaml), or set `server/` as the service root directory manually.
-2. Render uses `npm ci` and `npm start`; `/api/health` is the current health-check endpoint.
+2. Render uses Node.js 22.12.0, `npm ci`, and `npm start`; `/api/health` is the current health-check endpoint.
 3. Set `MONGO_URI` to the remote production database, `CLIENT_URL` to the exact HTTPS Vercel origin, and all three Cloudinary credentials. Production startup rejects local database/frontend URLs and missing upload credentials. Render generates `JWT_SECRET` from the blueprint; otherwise set a random value of at least 32 characters.
 4. Configure the initial admin variables only for the one-time setup. Run `npm run create:admin` against the production database from a trusted local environment, then remove the setup password variables.
 5. Confirm `https://<render-host>/api/health` reports a connected database.
@@ -118,7 +118,7 @@ With the backend running against a local development database, run `node test/in
 ### Vercel frontend
 
 1. Import the repository into Vercel and set the project root to `client/`. [`client/vercel.json`](./client/vercel.json) provides the SPA fallback.
-2. Set `VITE_API_URL=https://<render-host>/api`. Production builds fail if this is missing, non-HTTPS, local, or not an `/api` URL.
+2. Set `VITE_API_URL` to the actual Render service URL ending in `/api`. Production builds fail if this is missing, non-HTTPS, local, or not an `/api` URL; do not deploy with a placeholder URL.
 3. Deploy, then set the exact Vercel origin in Render's `CLIENT_URL` and redeploy the API.
 4. Test registration, sign-in, a complaint submission, official assignment, and status tracking using the deployed services.
 

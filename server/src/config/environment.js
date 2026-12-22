@@ -74,6 +74,15 @@ const validateMongoUri = (uri, production) => {
   if (isLocalHostname(parsed.hostname)) {
     throw new Error("MONGO_URI must not point to a local or private database in production.");
   }
+  const pathDatabase = parsed.pathname.replace(/^\/|\/$/g, "");
+  const configuredDatabase = parsed.searchParams.get("dbName");
+  if (
+    (pathDatabase && pathDatabase !== "NammaCity") ||
+    (configuredDatabase && configuredDatabase !== "NammaCity") ||
+    (!pathDatabase && configuredDatabase !== "NammaCity")
+  ) {
+    throw new Error("Production MONGO_URI must target the NammaCity database.");
+  }
 };
 
 const validateEnvironment = (env = process.env) => {

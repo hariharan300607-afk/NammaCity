@@ -5,7 +5,7 @@ const { getAllowedOrigins, validateEnvironment } = require("../src/config/enviro
 const productionEnvironment = (overrides = {}) => ({
   NODE_ENV: "production",
   PORT: "10000",
-  MONGO_URI: "mongodb+srv://cluster.example.mongodb.net/nammacity",
+  MONGO_URI: "mongodb+srv://cluster.example.mongodb.net/NammaCity",
   JWT_SECRET: "a-production-secret-with-at-least-32-characters",
   CLIENT_URL: "https://nammacity.example",
   CLOUDINARY_CLOUD_NAME: "test-cloud",
@@ -41,6 +41,27 @@ test("rejects local production database URIs and missing upload credentials", ()
     () => validateEnvironment(productionEnvironment({ CLOUDINARY_API_SECRET: "" })),
     /Cloudinary credentials/,
   );
+});
+
+test("requires the exact NammaCity database in production MongoDB URIs", () => {
+  for (const MONGO_URI of [
+    "mongodb+srv://cluster.example.mongodb.net/nammacity",
+    "mongodb+srv://cluster.example.mongodb.net/",
+    "mongodb+srv://cluster.example.mongodb.net/Other?dbName=NammaCity",
+    "mongodb+srv://cluster.example.mongodb.net/?dbName=other",
+  ]) {
+    assert.throws(
+      () => validateEnvironment(productionEnvironment({ MONGO_URI })),
+      /must target the NammaCity database/,
+    );
+  }
+
+  assert.doesNotThrow(() => validateEnvironment(productionEnvironment({
+    MONGO_URI: "mongodb+srv://cluster.example.mongodb.net/NammaCity?retryWrites=true",
+  })));
+  assert.doesNotThrow(() => validateEnvironment(productionEnvironment({
+    MONGO_URI: "mongodb+srv://cluster.example.mongodb.net/?dbName=NammaCity",
+  })));
 });
 
 test("keeps local development origins available without CLIENT_URL", () => {
